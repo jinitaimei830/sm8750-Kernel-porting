@@ -364,6 +364,11 @@ jobs:
         run: |
           cd kernel_workspace
           echo "CONFIG_KSU=y" >> ./common/arch/arm64/configs/gki_defconfig
+          if [[ "${{ github.event.inputs.ksu_type }}" == "sukisunova" && "${{ github.event.inputs.kpm_enable }}" == "true" ]]; then
+            echo "CONFIG_KPM=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_KALLSYMS=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_KALLSYMS_ALL=y" >> ./common/arch/arm64/configs/gki_defconfig
+          fi
           if [[ "${{ github.event.inputs.susfs_enable }}" == "false" ]]; then
             echo "CONFIG_KSU_SUSFS=n" >> ./common/arch/arm64/configs/gki_defconfig
           fi
@@ -641,6 +646,17 @@ jobs:
           echo "编译后空间:"
           df -h
 
+      - name: 检查 KSU/SUSFS/KPM 配置
+        run: |
+          cd kernel_workspace/common
+          echo "=== 最终 .config ==="
+          grep -E "^CONFIG_(KSU|KPROBES|KPM|KALLSYMS)" out/.config || true
+          echo "=== SUSFS 补丁文件是否存在 ==="
+          ls -la fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h 2>&1 || true
+          echo "=== 补丁是否有被拒绝的 hunk ==="
+          find . -name "*.rej" -o -name "*.orig" | head -20
+          echo "=== Nova 的 SUSFS 相关 Kconfig ==="
+          grep -n "SUSFS" drivers/kernelsu/Kconfig | head -40 || true
       - name: 保存新的 ccache 缓存
         if: inputs.ccache_update || steps.ccache-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
@@ -649,7 +665,7 @@ jobs:
           key: ${{ env.CCACHE_REAL_KEY }}-${{ runner.os }}-${{ github.ref_name }}
          
       - name: 应用KPM并修补内核
-        if: inputs.kpm_enable
+        if: inputs.kpm_enable && inputs.ksu_type != 'sukisunova'
         run: |
           echo "正在应用KP-N并修补内核..."
           cd kernel_workspace/common/out/arch/arm64/boot
@@ -686,7 +702,7 @@ jobs:
           if [[ "${{ github.event.inputs.lz4kd_enable }}" == "true" ]]; then
             wget https://raw.githubusercontent.com/$GITHUB_REPOSITORY/refs/heads/$GITHUB_REF_NAME/zram.zip
           fi
-          if [[ ${{ github.event.inputs.kpm_enable }} == 'true' ]]; then
+          if [[ ${{ github.event.inputs.kpm_enable }} == 'true' && ${{ github.event.inputs.ksu_type }} != "sukisunova" ]]; then
             wget https://github.com/cctv18/KPatch-Next/releases/latest/download/kpn.zip
           fi
           if [[ -n "${{ github.event.inputs.kernel_suffix }}" ]]; then
