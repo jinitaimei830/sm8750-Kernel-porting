@@ -262,24 +262,21 @@ jobs:
             echo "KSUVER=$KSU_VERSION" >> $GITHUB_ENV
             echo "ksuver=$KSU_VERSION" >> $GITHUB_OUTPUT
           elif [[ ${{ github.event.inputs.ksu_type }} == "sukisunova" ]]; then
-            echo "正在配置 SukiSU Nova（最新 tag）..."
+            echo "正在配置 SukiSU Nova（builtin-new 分支）..."
             DRIVER_DIR="$(pwd)/common/drivers"
-            git clone https://github.com/SukiSU-Nova/SukiSU-Nova KernelSU
-            cd KernelSU
-            NOVA_TAG="$(git describe --abbrev=0 --tags --match 'v[0-9]*' 2>/dev/null || true)"
-            if [[ -z "$NOVA_TAG" ]]; then
-              echo "::error::未找到正式版本 tag，无法确定最新稳定版"
+            echo "Nova 仓库可用分支："
+            git ls-remote --heads https://github.com/SukiSU-Nova/SukiSU-Nova | awk '{print $2}'
+            if ! git clone -b builtin-new https://github.com/SukiSU-Nova/SukiSU-Nova KernelSU; then
+              echo "::error::克隆 builtin-new 分支失败，请对照上面列出的分支名"
               exit 1
             fi
-            git checkout "$NOVA_TAG"
-            cd ..
+            echo "Nova 提交: $(git -C KernelSU rev-parse --short HEAD)"
             # 等价于 setup.sh 的集成步骤：建软链接、改 Makefile 和 Kconfig
             ln -sf "$(realpath --relative-to="$DRIVER_DIR" "$(pwd)/KernelSU/kernel")" "$DRIVER_DIR/kernelsu"
             grep -q "kernelsu" "$DRIVER_DIR/Makefile" || printf "\nobj-\$(CONFIG_KSU) += kernelsu/\n" >> "$DRIVER_DIR/Makefile"
             grep -q 'drivers/kernelsu/Kconfig' "$DRIVER_DIR/Kconfig" || sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' "$DRIVER_DIR/Kconfig"
             # 版本号（仅用于文件名和发布说明）
             cd ./KernelSU
-            echo "Nova 当前版本: $(git describe --tags 2>/dev/null || git rev-parse --short HEAD)"
             KSU_VERSION=$(expr $(git rev-list --count HEAD 2>/dev/null) + 26000 2>/dev/null || echo 114514)
             echo "KSUVER=$KSU_VERSION" >> $GITHUB_ENV
             echo "ksuver=$KSU_VERSION" >> $GITHUB_OUTPUT
@@ -367,21 +364,37 @@ jobs:
         if: inputs.susfs_enable
         run: |
           cd kernel_workspace
-          echo "CONFIG_KSU_SUSFS=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_KSU_SUSFS_SUS_PATH=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_KSU_SUSFS_SUS_KSTAT=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_KSU_SUSFS_TRY_UMOUNT=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_KSU_SUSFS_SPOOF_UNAME=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_KSU_SUSFS_ENABLE_LOG=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_KSU_SUSFS_OPEN_REDIRECT=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_KSU_SUSFS_SUS_MAP=y" >> ./common/arch/arm64/configs/gki_defconfig
+          DEFCONFIG=./common/arch/arm64/configs/gki_defconfig
+          if [[ "${{ github.event.inputs.ksu_type }}" == "sukisunova" ]]; then
+            echo "CONFIG_KSU_SUSFS=y" >> $DEFCONFIG
+            AVAILABLE=$(grep -rhoE "config KSU_SUSFS[A-Z0-9_]*" ./KernelSU/kernel --include='Kconfig*' | awk '{print $2}' | sort -u)
+            echo "Nova 源码提供的 SUSFS 配置项："
+            echo "$AVAILABLE"
+            for opt in INLINE_HOOK HAS_MAGIC_MOUNT SUS_PATH SUS_MOUNT SUS_KSTAT TRY_UMOUNT SPOOF_UNAME ENABLE_LOG HIDE_KSU_SUSFS_SYMBOLS SPOOF_CMDLINE_OR_BOOTCONFIG OPEN_REDIRECT; do
+              if echo "$AVAILABLE" | grep -qx "KSU_SUSFS_$opt"; then
+                echo "CONFIG_KSU_SUSFS_$opt=y" >> $DEFCONFIG
+                echo "已启用: CONFIG_KSU_SUSFS_$opt"
+              else
+                echo "跳过(Nova 没有这个选项): CONFIG_KSU_SUSFS_$opt"
+              fi
+            done
+          else
+            echo "CONFIG_KSU_SUSFS=y" >> $DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT=y" >> $DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_SUS_PATH=y" >> $DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y" >> $DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y" >> $DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y" >> $DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_SUS_KSTAT=y" >> $DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_TRY_UMOUNT=y" >> $DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y" >> $DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_SPOOF_UNAME=y" >> $DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_ENABLE_LOG=y" >> $DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y" >> $DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y" >> $DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_OPEN_REDIRECT=y" >> $DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_SUS_MAP=y" >> $DEFCONFIG
+          fi
           
       - name: 添加 KSU & 其他配置项
         run: |
@@ -673,14 +686,15 @@ jobs:
         run: |
           cd kernel_workspace/common
           echo "=== 最终 .config ==="
-          grep -E "^CONFIG_(KSU|KPROBES|KPM|KALLSYMS)" out/.config || true
+          grep -E "^(# )?CONFIG_(KSU|KPROBES|KPM)" out/.config || true
           echo "=== SUSFS 补丁文件是否存在 ==="
           ls -la fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h 2>&1 || true
-          echo "=== 补丁是否有被拒绝的 hunk ==="
-          find . -name "*.rej" -o -name "*.orig" | head -20
-          echo "=== Nova 的 SUSFS 相关 Kconfig ==="
-          grep -n "SUSFS" drivers/kernelsu/Kconfig | head -40 || true
-
+          echo "=== 被拒绝的 hunk ==="
+          find . -name "*.rej" | head -20
+          echo "=== task_mmu.c.rej 内容 ==="
+          head -60 fs/proc/task_mmu.c.rej 2>/dev/null || true
+          echo "=== Nova 源码里的 SUSFS 配置项 ==="
+          grep -rhoE "config KSU_SUSFS[A-Z0-9_]*" ../KernelSU/kernel --include='Kconfig*' | sort -u || true
       - name: 保存新的 ccache 缓存
         if: inputs.ccache_update || steps.ccache-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
