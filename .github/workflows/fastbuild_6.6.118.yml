@@ -261,17 +261,23 @@ jobs:
             # 存储版本号到 GitHub 环境变量
             echo "KSUVER=$KSU_VERSION" >> $GITHUB_ENV
             echo "ksuver=$KSU_VERSION" >> $GITHUB_OUTPUT
-            elif [[ ${{ github.event.inputs.ksu_type }} == "sukisunova" ]]; then
+          elif [[ ${{ github.event.inputs.ksu_type }} == "sukisunova" ]]; then
             echo "正在配置 SukiSU Nova（最新 tag）..."
             DRIVER_DIR="$(pwd)/common/drivers"
             git clone https://github.com/SukiSU-Nova/SukiSU-Nova KernelSU
+            cd KernelSU
+            NOVA_TAG="$(git describe --abbrev=0 --tags --match 'v[0-9]*' 2>/dev/null || true)"
+            if [[ -z "$NOVA_TAG" ]]; then
+              echo "::error::未找到正式版本 tag，无法确定最新稳定版"
+              exit 1
+            fi
             git checkout "$NOVA_TAG"
             cd ..
-            # 2. 等价于 setup.sh 的集成步骤：建软链接、改 Makefile 和 Kconfig
+            # 等价于 setup.sh 的集成步骤：建软链接、改 Makefile 和 Kconfig
             ln -sf "$(realpath --relative-to="$DRIVER_DIR" "$(pwd)/KernelSU/kernel")" "$DRIVER_DIR/kernelsu"
             grep -q "kernelsu" "$DRIVER_DIR/Makefile" || printf "\nobj-\$(CONFIG_KSU) += kernelsu/\n" >> "$DRIVER_DIR/Makefile"
             grep -q 'drivers/kernelsu/Kconfig' "$DRIVER_DIR/Kconfig" || sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' "$DRIVER_DIR/Kconfig"
-            # 3. 版本号（仅用于文件名和发布说明）
+            # 版本号（仅用于文件名和发布说明）
             cd ./KernelSU
             echo "Nova 当前版本: $(git describe --tags 2>/dev/null || git rev-parse --short HEAD)"
             KSU_VERSION=$(expr $(git rev-list --count HEAD 2>/dev/null) + 26000 2>/dev/null || echo 114514)
@@ -381,6 +387,11 @@ jobs:
         run: |
           cd kernel_workspace
           echo "CONFIG_KSU=y" >> ./common/arch/arm64/configs/gki_defconfig
+          if [[ "${{ github.event.inputs.ksu_type }}" == "sukisunova" && "${{ github.event.inputs.kpm_enable }}" == "true" ]]; then
+            echo "CONFIG_KPM=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_KALLSYMS=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_KALLSYMS_ALL=y" >> ./common/arch/arm64/configs/gki_defconfig
+          fi
           if [[ "${{ github.event.inputs.susfs_enable }}" == "false" ]]; then
             echo "CONFIG_KSU_SUSFS=n" >> ./common/arch/arm64/configs/gki_defconfig
           fi
@@ -658,6 +669,18 @@ jobs:
           echo "编译后空间:"
           df -h
 
+      - name: 检查 KSU/SUSFS/KPM 配置
+        run: |
+          cd kernel_workspace/common
+          echo "=== 最终 .config ==="
+          grep -E "^CONFIG_(KSU|KPROBES|KPM|KALLSYMS)" out/.config || true
+          echo "=== SUSFS 补丁文件是否存在 ==="
+          ls -la fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h 2>&1 || true
+          echo "=== 补丁是否有被拒绝的 hunk ==="
+          find . -name "*.rej" -o -name "*.orig" | head -20
+          echo "=== Nova 的 SUSFS 相关 Kconfig ==="
+          grep -n "SUSFS" drivers/kernelsu/Kconfig | head -40 || true
+
       - name: 保存新的 ccache 缓存
         if: inputs.ccache_update || steps.ccache-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
@@ -666,7 +689,7 @@ jobs:
           key: ${{ env.CCACHE_REAL_KEY }}-${{ runner.os }}-${{ github.ref_name }}
          
       - name: 应用KPM并修补内核
-        if: inputs.kpm_enable
+        if: inputs.kpm_enable && inputs.ksu_type != 'sukisunova'
         run: |
           echo "正在应用KP-N并修补内核..."
           cd kernel_workspace/common/out/arch/arm64/boot
@@ -705,7 +728,7 @@ jobs:
           if [[ "${{ github.event.inputs.lz4kd_enable }}" == "true" ]]; then
             wget https://raw.githubusercontent.com/$GITHUB_REPOSITORY/refs/heads/$GITHUB_REF_NAME/zram.zip
           fi
-          if [[ ${{ github.event.inputs.kpm_enable }} == 'true' ]]; then
+          if [[ ${{ github.event.inputs.kpm_enable }} == 'true' && ${{ github.event.inputs.ksu_type }} != "sukisunova" ]]; then
             wget https://github.com/cctv18/KPatch-Next/releases/latest/download/kpn.zip
           fi
           if [[ -n "${{ github.event.inputs.kernel_suffix }}" ]]; then
