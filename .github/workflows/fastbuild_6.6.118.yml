@@ -261,9 +261,30 @@ jobs:
             # 存储版本号到 GitHub 环境变量
             echo "KSUVER=$KSU_VERSION" >> $GITHUB_ENV
             echo "ksuver=$KSU_VERSION" >> $GITHUB_OUTPUT
-          elif [[ ${{ github.event.inputs.ksu_type }} == "sukisunova" ]]; then
+            elif [[ ${{ github.event.inputs.ksu_type }} == "sukisunova" ]]; then
             echo "正在配置 SukiSU Nova（最新 tag）..."
-            curl -LSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash
+            DRIVER_DIR="$(pwd)/common/drivers"
+            # 诊断：测试官方服务器能否连上
+            curl -sS -m 20 -o /dev/null -w "官方服务器 HTTP 状态码: %{http_code}\n" "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU" || echo "::warning::官方服务器无法连接"
+            # 1. 克隆源码：先官方服务器，失败则回退 GitHub
+            if ! timeout 180 git clone https://git.zako.shirkneko.top:20004/shirkneko/SukiSU KernelSU; then
+              echo "::warning::官方服务器克隆失败，回退到 GitHub 仓库"
+              rm -rf KernelSU
+              git clone https://github.com/SukiSU-Nova/SukiSU-Nova KernelSU
+            fi
+            cd KernelSU
+            NOVA_TAG="$(git describe --abbrev=0 --tags 2>/dev/null || true)"
+            if [[ -z "$NOVA_TAG" ]]; then
+              echo "::error::未找到任何 tag，无法确定最新稳定版"
+              exit 1
+            fi
+            git checkout "$NOVA_TAG"
+            cd ..
+            # 2. 等价于 setup.sh 的集成步骤：建软链接、改 Makefile 和 Kconfig
+            ln -sf "$(realpath --relative-to="$DRIVER_DIR" "$(pwd)/KernelSU/kernel")" "$DRIVER_DIR/kernelsu"
+            grep -q "kernelsu" "$DRIVER_DIR/Makefile" || printf "\nobj-\$(CONFIG_KSU) += kernelsu/\n" >> "$DRIVER_DIR/Makefile"
+            grep -q 'drivers/kernelsu/Kconfig' "$DRIVER_DIR/Kconfig" || sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' "$DRIVER_DIR/Kconfig"
+            # 3. 版本号（仅用于文件名和发布说明）
             cd ./KernelSU
             echo "Nova 当前版本: $(git describe --tags 2>/dev/null || git rev-parse --short HEAD)"
             KSU_VERSION=$(expr $(git rev-list --count HEAD 2>/dev/null) + 26000 2>/dev/null || echo 114514)
