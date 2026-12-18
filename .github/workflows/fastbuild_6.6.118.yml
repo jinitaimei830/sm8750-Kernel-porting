@@ -713,6 +713,31 @@ jobs:
           ./kptools-linux -p -i ./Image -k ./kpimg-linux -o ./oImage
           rm -f Image
           mv oImage Image
+
+          - name: 应用 Nova KPM 补丁（kpimg）
+        if: inputs.kpm_enable && inputs.ksu_type == 'sukisunova'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd kernel_workspace/common/out/arch/arm64/boot
+          echo "SukiSU_KernelPatch_patch 最新发布版本及文件："
+          gh api repos/SukiSU-Nova/SukiSU_KernelPatch_patch/releases/latest --jq '.tag_name, (.assets[].name)'
+          if gh release download -R SukiSU-Nova/SukiSU_KernelPatch_patch -p 'patch_linux' -O patch_linux; then
+            chmod +x patch_linux
+            ./patch_linux
+            ls -la
+            if [[ -f oImage ]]; then
+              rm -f Image
+              mv oImage Image
+              echo "KPM 补丁已应用"
+            else
+              echo "::error::patch_linux 没有生成 oImage"
+              exit 1
+            fi
+          else
+            echo "::error::未找到 patch_linux，请对照上面列出的文件名"
+            exit 1
+          fi
           
       - name: 克隆 AnyKernel3 并打包
         id: create_zip
