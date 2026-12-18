@@ -714,7 +714,7 @@ jobs:
           rm -f Image
           mv oImage Image
 
-          - name: 应用 Nova KPM 补丁（kpimg）
+      - name: 应用 Nova KPM 补丁（kpimg）
         if: inputs.kpm_enable && inputs.ksu_type == 'sukisunova'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
